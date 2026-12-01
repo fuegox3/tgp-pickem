@@ -54,6 +54,16 @@ body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;min-heigh
 .save-prompt-inner span{font-size:14px;font-weight:600;color:#3fb950}
 .save-prompt-btn{padding:8px 20px;border-radius:8px;border:none;background:#238636;color:#fff;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap}
 .save-prompt-btn:hover{background:#2ea043}
+.save-prompt.unsaved{background:linear-gradient(135deg,#3a2a05,#2d2104);border-top:3px solid #d29922;animation:slideUp .3s ease-out,savePulse 1.6s ease-in-out infinite}
+.save-prompt.unsaved .save-prompt-inner span{color:#f0c24b;font-size:15px}
+.save-prompt.unsaved .save-prompt-btn{background:#d29922;color:#1a1200;font-size:15px;padding:10px 24px;font-weight:700}
+.save-prompt.unsaved .save-prompt-btn:hover{background:#e3a928}
+@keyframes savePulse{0%,100%{box-shadow:0 -2px 10px rgba(210,153,34,.15)}50%{box-shadow:0 -4px 22px rgba(210,153,34,.55)}}
+.picks-summary.unsaved{background:#1c1a10;border:2px dashed #d29922}
+.picks-summary.unsaved h3{color:#f0c24b}
+.pick-chip.unsaved{background:transparent;border:1px dashed #8b949e;color:#c9d1d9}
+.pick-btn.selected.unsaved{background:#161b22;border:1px dashed #d29922;color:#f0c24b}
+.btn-primary.unsaved{background:#d29922;color:#1a1200;font-weight:700;animation:savePulse 1.6s ease-in-out infinite}
 @keyframes slideUp{from{transform:translateY(100%)}to{transform:translateY(0)}}
 .locked-badge{font-size:11px;color:#8b949e;background:#21262d;padding:3px 8px;border-radius:4px}
 .my-pick-badge{font-size:12px;font-weight:600;padding:4px 10px;border-radius:6px;border:1px solid}
@@ -386,7 +396,7 @@ body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;min-heigh
       <div id="picks-content" class="hidden">
         <div id="picks-alert" class="hidden"></div>
         <div id="picks-summary" class="picks-summary hidden">
-          <h3>Your picks (<span id="pick-count">0</span>/6)</h3>
+          <h3><span id="pick-heading">Your picks</span> (<span id="pick-count">0</span>/6)<span id="pick-status"></span></h3>
           <div class="picks-list" id="picks-list"></div>
           <div id="picks-swap-hint" class="hidden" style="font-size:11px;color:#484f58;margin-top:8px">
             💡 To swap a pick, tap it to deselect, then choose a new one.
@@ -410,8 +420,8 @@ body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;min-heigh
     </div>
     <div id="save-prompt" class="save-prompt hidden">
       <div class="save-prompt-inner">
-        <span>You've made all 6 picks!</span>
-        <button onclick="submitPicks()" class="save-prompt-btn">Save Picks ✓</button>
+        <span id="save-prompt-text">⚠️ Your picks are NOT saved yet</span>
+        <button onclick="submitPicks()" class="save-prompt-btn" id="save-prompt-btn">Save Picks</button>
       </div>
     </div>
 
@@ -807,13 +817,18 @@ function updateDeadlineBanner() {
 }
 
 // ── Picks tab ─────────────────────────────────────────────────
+var savedPicks=[], lastSavedTime=null;
+function picksDirty() {
+  if (selectedPicks.length!==savedPicks.length) { return true; }
+  return selectedPicks.some(function(p){ return savedPicks.indexOf(p)===-1; });
+}
 function loadPicksTab() {
   document.getElementById('picks-loading').classList.remove('hidden');
   document.getElementById('picks-content').classList.add('hidden');
   api({ action:'getWeekData', playerId:player.playerId }, function(res) {
     document.getElementById('picks-loading').classList.add('hidden');
     if (!res.success) { showAlert('picks-alert',res.error,'error'); return; }
-    weekData=res; serverSaturdayNoon=res.saturdayNoon; selectedPicks=res.myPicks.slice();
+    weekData=res; serverSaturdayNoon=res.saturdayNoon; selectedPicks=res.myPicks.slice(); savedPicks=res.myPicks.slice(); lastSavedTime=null;
     var ps = document.getElementById('picks-search');
     if (ps) { ps.value = ''; } // clear search on reload
     renderGames(res);
@@ -965,13 +980,29 @@ function toggleMlsPick(key,btn,game) {
 }
 function updatePicksSummary() {
   var count=selectedPicks.length, satNoon=serverSaturdayNoon||getThisSaturdayNoon(), locked=Date.now()>=satNoon;
+  var dirty=picksDirty()&&!locked;
   var summary=document.getElementById('picks-summary'), listEl=document.getElementById('picks-list');
   document.getElementById('pick-count').textContent=count;
   summary.classList.toggle('hidden',count===0);
-  listEl.innerHTML=selectedPicks.map(function(p){ var label=p.indexOf('Draw:')===0?'Draw ('+p.split(':')[1]+')':p; return '<span class="pick-chip">'+label+getSpreadForPick(p)+'</span>'; }).join('');
+  summary.classList.toggle('unsaved',dirty);
+  summary.style.background=''; summary.style.border='';
+  listEl.innerHTML=selectedPicks.map(function(p){ var label=p.indexOf('Draw:')===0?'Draw ('+p.split(':')[1]+')':p; var isNew=dirty&&savedPicks.indexOf(p)===-1; return '<span class="pick-chip'+(dirty?' unsaved':'')+'">'+(isNew?'● ':'')+label+getSpreadForPick(p)+'</span>'; }).join('');
+  var head=document.getElementById('pick-heading'), status=document.getElementById('pick-status');
+  if (dirty) { head.textContent='Your picks (draft)'; status.innerHTML=' — <b>⚠️ NOT SAVED YET.</b> Tap “Save Picks” to lock them in.'; }
+  else { head.textContent=savedPicks.length?'✅ Saved picks':'Your picks'; status.textContent=lastSavedTime?' · Saved at '+lastSavedTime:''; }
   var hintEl=document.getElementById('picks-swap-hint'); if (hintEl) { hintEl.classList.toggle('hidden',count!==6||locked); }
-  var sb=document.getElementById('submit-btn'); if (sb) { sb.textContent=count===6?'Save All 6 Picks':'Save '+count+' Pick'+(count!==1?'s':''); }
-  document.getElementById('save-prompt').classList.toggle('hidden',count!==6||locked);
+  var sb=document.getElementById('submit-btn');
+  if (sb && !sb.dataset.busy) {
+    sb.classList.toggle('unsaved',dirty&&count>0);
+    if (dirty) { sb.textContent='⚠️ Save '+(count===6?'All 6':count)+' Pick'+(count!==1?'s':'')+' — not saved yet'; }
+    else { sb.textContent=savedPicks.length?'✓ Picks saved (tap to re-save)':'Save Picks'; }
+  }
+  var sp=document.getElementById('save-prompt');
+  sp.classList.toggle('hidden',!dirty||count===0);
+  sp.classList.add('unsaved');
+  var st=document.getElementById('save-prompt-text');
+  if (st) { st.textContent=count===6?'⚠️ All 6 picked — but NOT SAVED yet!':'⚠️ '+count+'/6 picked — NOT SAVED yet'; }
+  document.querySelectorAll('.pick-btn').forEach(function(btn){ var key=btn.dataset.key||btn.textContent; btn.classList.toggle('unsaved',dirty&&btn.classList.contains('selected')&&savedPicks.indexOf(key)===-1); });
 }
 function refreshButtonStates() {
   var atLimit=selectedPicks.length>=6;
@@ -979,20 +1010,19 @@ function refreshButtonStates() {
 }
 function submitPicks() {
   if (selectedPicks.length===0) { showAlert('picks-alert','Select at least one pick before saving.','error'); return; }
-  var btn=document.getElementById('submit-btn'); btn.disabled=true; btn.textContent='Saving...';
-  api({ action:'submitPicks', playerId:player.playerId, picks:selectedPicks }, function(res) {
-    btn.disabled=false;
+  var btn=document.getElementById('submit-btn'); btn.disabled=true; btn.dataset.busy='1'; btn.textContent='Saving...';
+  var sentPicks=selectedPicks.slice();
+  api({ action:'submitPicks', playerId:player.playerId, picks:sentPicks }, function(res) {
+    btn.disabled=false; delete btn.dataset.busy;
     if (res.success) {
-      var timeStr=new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZoneName:'short'});
-      btn.textContent='✓ Picks Saved'; btn.style.background='#1a5c2a'; btn.style.color='#3fb950'; btn.style.border='1px solid #238636';
-      var sm=document.getElementById('picks-summary'); sm.style.background='#0a2218'; sm.style.border='1px solid #3fb950';
-      var h=sm.querySelector('h3'); if (h) { h.innerHTML='✅ Picks confirmed ('+selectedPicks.length+'/6) · Saved at '+timeStr; h.style.color='#3fb950'; }
-      showAlert('picks-alert','✓ Saved! A confirmation email is on its way.','success');
-      document.getElementById('save-prompt').classList.add('hidden');
-      setTimeout(function(){ btn.textContent=selectedPicks.length===6?'✓ Update Picks':'Save Picks'; btn.style.background=btn.style.color=btn.style.border=''; }, 10000);
+      savedPicks=sentPicks; lastSavedTime=new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+      updatePicksSummary(); refreshButtonStates();
+      showAlert('picks-alert','✅ Saved! Your '+sentPicks.length+' pick'+(sentPicks.length!==1?'s are':' is')+' locked in. A confirmation email is on its way.','success');
+      var sm=document.getElementById('picks-summary'); if (sm) { sm.style.background='#0a2218'; sm.style.border='1px solid #3fb950'; }
+      window.scrollTo({top:0,behavior:'smooth'});
     } else {
-      btn.textContent=selectedPicks.length===6?'Save All 6 Picks':'Save '+selectedPicks.length+' Pick'+(selectedPicks.length!==1?'s':'');
-      showAlert('picks-alert',res.error,'error');
+      updatePicksSummary();
+      showAlert('picks-alert','❌ NOT saved: '+res.error,'error');
     }
   });
 }
